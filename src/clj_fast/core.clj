@@ -1,9 +1,29 @@
 (ns clj-fast.core
+  (:refer-clojure :exclude [definline])
   (:require
    [clj-fast.util :refer [as]]
    [clojure.core.protocols :as p])
   (:import
    (clojure.lang Box)))
+
+(defmacro definline
+  "Like [[clojure.core/definline]] but also accepts multiple arities."
+  [name & decls]
+  (let [[pre-args decls] (split-with (comp not (some-fn vector? list?)) decls)]
+    (if (vector? (first decls))
+      (let [[args expr] decls]
+        `(do
+           (defn ~name ~@pre-args ~args ~(apply (eval (list `fn args expr)) args))
+           (alter-meta! (var ~name) assoc :inline (fn ~name ~args ~expr))
+           (var ~name)))
+      (let [argvs (map first decls)
+            body' (eval (list* `fn (symbol (str "apply-inline-" name)) decls))
+            decls' (map (fn build-decls [argv] (list argv (apply body' argv))) argvs)
+            counts (into #{} (map count) argvs)]
+        `(do
+           (defn ~name ~@pre-args ~@decls')
+           (alter-meta! (var ~name) assoc :inline (fn ~name ~@decls) :inline-arities ~counts)
+           (var ~name))))))
 
 (set! *warn-on-reflection* true)
 
@@ -206,22 +226,3 @@
   ([^Box b f x y z & args]
    (let [old (unbox! b)]
      [old (bset! b (apply f old x y z args))])))
-
-(defmacro definline
-  "Like [[clojure.core/definline]] but also accepts multiple arities."
-  [name & decls]
-  (let [[pre-args decls] (split-with (comp not (some-fn vector? list?)) decls)]
-    (if (vector? (first decls))
-      (let [[args expr] decls]
-        `(do
-           (defn ~name ~@pre-args ~args ~(apply (eval (list `fn args expr)) args))
-           (alter-meta! (var ~name) assoc :inline (fn ~name ~args ~expr))
-           (var ~name)))
-      (let [argvs (map first decls)
-            body' (eval (list* `fn (symbol (str "apply-inline-" name)) decls))
-            decls' (map (fn build-decls [argv] (list argv (apply body' argv))) argvs)
-            counts (into #{} (map count) argvs)]
-        `(do
-           (defn ~name ~@pre-args ~@decls')
-           (alter-meta! (var ~name) assoc :inline (fn ~name ~@decls) :inline-arities ~counts)
-           (var ~name))))))
